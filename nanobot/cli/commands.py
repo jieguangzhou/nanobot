@@ -1,6 +1,9 @@
 """CLI commands for nanobot."""
 
 import asyncio
+import logging
+import os
+import sys
 from pathlib import Path
 
 import typer
@@ -16,6 +19,41 @@ app = typer.Typer(
 )
 
 console = Console()
+
+
+def _configure_runtime_logging(verbose: bool = False) -> None:
+    """Configure runtime logging for stdlib logging and loguru."""
+    from loguru import logger
+
+    logging.basicConfig(level=logging.DEBUG if verbose else logging.WARNING, force=True)
+    logger.remove()
+    logger.add(sys.stderr, level="DEBUG" if verbose else "INFO")
+
+
+def _print_missing_api_key_hint(config) -> None:
+    """Print actionable hints when API key is missing."""
+    model = config.agents.defaults.model
+    model_lower = model.lower()
+    console.print("[red]Error: No API key configured for current model.[/red]")
+    console.print(f"Model: {model}")
+
+    if model_lower.startswith("kimi-code/"):
+        console.print("Set [cyan]~/.nanobot/config.json[/cyan] -> [cyan]providers.kimiCode.apiKey[/cyan]")
+    elif "moonshot" in model_lower or "kimi" in model_lower:
+        console.print("Set [cyan]~/.nanobot/config.json[/cyan] -> [cyan]providers.moonshot.apiKey[/cyan]")
+    elif "openrouter" in model_lower:
+        console.print("Set [cyan]~/.nanobot/config.json[/cyan] -> [cyan]providers.openrouter.apiKey[/cyan]")
+    elif "anthropic" in model_lower or "claude" in model_lower:
+        console.print("Set [cyan]~/.nanobot/config.json[/cyan] -> [cyan]providers.anthropic.apiKey[/cyan]")
+    elif "openai" in model_lower or "gpt" in model_lower:
+        console.print("Set [cyan]~/.nanobot/config.json[/cyan] -> [cyan]providers.openai.apiKey[/cyan]")
+    elif "gemini" in model_lower:
+        console.print("Set [cyan]~/.nanobot/config.json[/cyan] -> [cyan]providers.gemini.apiKey[/cyan]")
+    else:
+        console.print("Set an API key in [cyan]~/.nanobot/config.json[/cyan] under [cyan]providers.*.apiKey[/cyan]")
+
+    if any(k.startswith("NANOBOT_") for k in os.environ):
+        console.print("[yellow]Detected NANOBOT_* env vars; they can override config.json.[/yellow]")
 
 
 def version_callback(value: bool):
@@ -167,9 +205,7 @@ def gateway(
     from nanobot.cron.types import CronJob
     from nanobot.heartbeat.service import HeartbeatService
     
-    if verbose:
-        import logging
-        logging.basicConfig(level=logging.DEBUG)
+    _configure_runtime_logging(verbose=verbose)
     
     console.print(f"{__logo__} Starting nanobot gateway on port {port}...")
     
@@ -185,8 +221,7 @@ def gateway(
     is_bedrock = model.startswith("bedrock/")
 
     if not api_key and not is_bedrock:
-        console.print("[red]Error: No API key configured.[/red]")
-        console.print("Set one in ~/.nanobot/config.json under providers.openrouter.apiKey")
+        _print_missing_api_key_hint(config)
         raise typer.Exit(1)
     
     provider = LiteLLMProvider(
@@ -293,6 +328,7 @@ def agent(
     from nanobot.providers.litellm_provider import LiteLLMProvider
     from nanobot.agent.loop import AgentLoop
     
+    _configure_runtime_logging(verbose=False)
     config = load_config()
     
     api_key = config.get_api_key()
@@ -301,7 +337,7 @@ def agent(
     is_bedrock = model.startswith("bedrock/")
 
     if not api_key and not is_bedrock:
-        console.print("[red]Error: No API key configured.[/red]")
+        _print_missing_api_key_hint(config)
         raise typer.Exit(1)
 
     bus = MessageBus()
@@ -648,21 +684,31 @@ def status():
     console.print(f"Workspace: {workspace} {'[green]✓[/green]' if workspace.exists() else '[red]✗[/red]'}")
 
     if config_path.exists():
-        console.print(f"Model: {config.agents.defaults.model}")
+        model = config.agents.defaults.model
+        console.print(f"Model: {model}")
         
         # Check API keys
         has_openrouter = bool(config.providers.openrouter.api_key)
         has_anthropic = bool(config.providers.anthropic.api_key)
         has_openai = bool(config.providers.openai.api_key)
         has_gemini = bool(config.providers.gemini.api_key)
+        has_moonshot = bool(config.providers.moonshot.api_key)
+        has_kimi_code = bool(config.providers.kimi_code.api_key)
         has_vllm = bool(config.providers.vllm.api_base)
         
         console.print(f"OpenRouter API: {'[green]✓[/green]' if has_openrouter else '[dim]not set[/dim]'}")
         console.print(f"Anthropic API: {'[green]✓[/green]' if has_anthropic else '[dim]not set[/dim]'}")
         console.print(f"OpenAI API: {'[green]✓[/green]' if has_openai else '[dim]not set[/dim]'}")
         console.print(f"Gemini API: {'[green]✓[/green]' if has_gemini else '[dim]not set[/dim]'}")
+        console.print(f"Moonshot/Kimi API: {'[green]✓[/green]' if has_moonshot else '[dim]not set[/dim]'}")
+        console.print(f"Kimi Code API: {'[green]✓[/green]' if has_kimi_code else '[dim]not set[/dim]'}")
         vllm_status = f"[green]✓ {config.providers.vllm.api_base}[/green]" if has_vllm else "[dim]not set[/dim]"
         console.print(f"vLLM/Local: {vllm_status}")
+        resolved_key = bool(config.get_api_key(model))
+        resolved_base = config.get_api_base(model)
+        console.print(f"Resolved Key for model: {'[green]✓[/green]' if resolved_key else '[red]missing[/red]'}")
+        if resolved_base:
+            console.print(f"Resolved API Base: [green]{resolved_base}[/green]")
 
 
 if __name__ == "__main__":

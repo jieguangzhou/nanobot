@@ -18,6 +18,7 @@ class LLMResponse:
     """Response from an LLM provider."""
     content: str | None
     tool_calls: list[ToolCallRequest] = field(default_factory=list)
+    reasoning_content: str | None = None
     finish_reason: str = "stop"
     usage: dict[str, int] = field(default_factory=dict)
     
