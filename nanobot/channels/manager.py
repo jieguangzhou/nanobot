@@ -91,10 +91,23 @@ class ChannelManager:
         tasks = []
         for name, channel in self.channels.items():
             logger.info(f"Starting {name} channel...")
-            tasks.append(asyncio.create_task(channel.start()))
+            task = asyncio.create_task(channel.start())
+            task.add_done_callback(lambda t, channel_name=name: self._on_channel_done(channel_name, t))
+            tasks.append(task)
         
         # Wait for all to complete (they should run forever)
         await asyncio.gather(*tasks, return_exceptions=True)
+
+    def _on_channel_done(self, name: str, task: asyncio.Task) -> None:
+        """Log when a channel task exits unexpectedly."""
+        if task.cancelled():
+            logger.info(f"{name} channel task cancelled")
+            return
+        exc = task.exception()
+        if exc:
+            logger.error(f"{name} channel crashed: {exc}")
+        else:
+            logger.warning(f"{name} channel task exited")
     
     async def stop_all(self) -> None:
         """Stop all channels and the dispatcher."""

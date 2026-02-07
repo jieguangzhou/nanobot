@@ -1,6 +1,7 @@
 """Configuration schema using Pydantic."""
 
 from pathlib import Path
+
 from pydantic import BaseModel, Field
 from pydantic_settings import BaseSettings
 
@@ -78,6 +79,7 @@ class ProvidersConfig(BaseModel):
     vllm: ProviderConfig = Field(default_factory=ProviderConfig)
     gemini: ProviderConfig = Field(default_factory=ProviderConfig)
     moonshot: ProviderConfig = Field(default_factory=ProviderConfig)
+    kimi_code: ProviderConfig = Field(default_factory=ProviderConfig)
 
 
 class GatewayConfig(BaseModel):
@@ -116,15 +118,17 @@ class Config(BaseSettings):
     providers: ProvidersConfig = Field(default_factory=ProvidersConfig)
     gateway: GatewayConfig = Field(default_factory=GatewayConfig)
     tools: ToolsConfig = Field(default_factory=ToolsConfig)
-    
+
     @property
     def workspace_path(self) -> Path:
         """Get expanded workspace path."""
         return Path(self.agents.defaults.workspace).expanduser()
-    
+
     def _match_provider(self, model: str | None = None) -> ProviderConfig | None:
         """Match a provider based on model name."""
         model = (model or self.agents.defaults.model).lower()
+        if "kimi-code" in model:
+            return self.providers.kimi_code if self.providers.kimi_code.api_key else None
         # Map of keywords to provider configs
         providers = {
             "openrouter": self.providers.openrouter,
@@ -138,6 +142,7 @@ class Config(BaseSettings):
             "glm": self.providers.zhipu,
             "zai": self.providers.zhipu,
             "groq": self.providers.groq,
+            "kimi-code": self.providers.kimi_code,
             "moonshot": self.providers.moonshot,
             "kimi": self.providers.moonshot,
             "vllm": self.providers.vllm,
@@ -149,6 +154,9 @@ class Config(BaseSettings):
 
     def get_api_key(self, model: str | None = None) -> str | None:
         """Get API key for the given model (or default model). Falls back to first available key."""
+        model = (model or self.agents.defaults.model).lower()
+        if "kimi-code" in model:
+            return self.providers.kimi_code.api_key or None
         # Try matching by model name first
         matched = self._match_provider(model)
         if matched:
@@ -158,24 +166,29 @@ class Config(BaseSettings):
             self.providers.openrouter, self.providers.deepseek,
             self.providers.anthropic, self.providers.openai,
             self.providers.gemini, self.providers.zhipu,
-            self.providers.moonshot, self.providers.vllm,
+            self.providers.moonshot,
+            self.providers.vllm,
             self.providers.groq,
         ]:
             if provider.api_key:
                 return provider.api_key
         return None
-    
+
     def get_api_base(self, model: str | None = None) -> str | None:
         """Get API base URL based on model name."""
         model = (model or self.agents.defaults.model).lower()
         if "openrouter" in model:
             return self.providers.openrouter.api_base or "https://openrouter.ai/api/v1"
+        if "kimi-code" in model:
+            return self.providers.kimi_code.api_base or "https://api.kimi.com/coding/v1"
+        if "moonshot" in model or "kimi" in model:
+            return self.providers.moonshot.api_base
         if any(k in model for k in ("zhipu", "glm", "zai")):
             return self.providers.zhipu.api_base
         if "vllm" in model:
             return self.providers.vllm.api_base
         return None
-    
+
     class Config:
         env_prefix = "NANOBOT_"
         env_nested_delimiter = "__"

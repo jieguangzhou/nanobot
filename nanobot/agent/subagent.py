@@ -147,6 +147,7 @@ class SubagentManager:
                     messages.append({
                         "role": "assistant",
                         "content": response.content or "",
+                        "reasoning_content": response.reasoning_content or "Tool-use reasoning placeholder.",
                         "tool_calls": tool_call_dicts,
                     })
                     

@@ -6,6 +6,7 @@ import re
 from loguru import logger
 from telegram import Update
 from telegram.ext import Application, MessageHandler, filters, ContextTypes
+from telegram.request import HTTPXRequest
 
 from nanobot.bus.events import OutboundMessage
 from nanobot.bus.queue import MessageBus
@@ -99,46 +100,58 @@ class TelegramChannel(BaseChannel):
             return
         
         self._running = True
-        
-        # Build the application
-        self._app = (
-            Application.builder()
-            .token(self.config.token)
-            .build()
-        )
-        
-        # Add message handler for text, photos, voice, documents
-        self._app.add_handler(
-            MessageHandler(
-                (filters.TEXT | filters.PHOTO | filters.VOICE | filters.AUDIO | filters.Document.ALL) 
-                & ~filters.COMMAND, 
-                self._on_message
+
+        try:
+            # Build explicit HTTPX requests.
+            # Default to trust_env=False so random system ALL_PROXY/HTTPS_PROXY
+            # doesn't silently require socks extras and break Telegram startup.
+            proxy = self.config.proxy or None
+            request = HTTPXRequest(proxy=proxy, httpx_kwargs={"trust_env": False})
+            get_updates_request = HTTPXRequest(proxy=proxy, httpx_kwargs={"trust_env": False})
+
+            self._app = (
+                Application.builder()
+                .token(self.config.token)
+                .request(request)
+                .get_updates_request(get_updates_request)
+                .build()
             )
-        )
-        
-        # Add /start command handler
-        from telegram.ext import CommandHandler
-        self._app.add_handler(CommandHandler("start", self._on_start))
-        
-        logger.info("Starting Telegram bot (polling mode)...")
-        
-        # Initialize and start polling
-        await self._app.initialize()
-        await self._app.start()
-        
-        # Get bot info
-        bot_info = await self._app.bot.get_me()
-        logger.info(f"Telegram bot @{bot_info.username} connected")
-        
-        # Start polling (this runs until stopped)
-        await self._app.updater.start_polling(
-            allowed_updates=["message"],
-            drop_pending_updates=True  # Ignore old messages on startup
-        )
-        
-        # Keep running until stopped
-        while self._running:
-            await asyncio.sleep(1)
+
+            # Add message handler for text, photos, voice, documents
+            self._app.add_handler(
+                MessageHandler(
+                    (filters.TEXT | filters.PHOTO | filters.VOICE | filters.AUDIO | filters.Document.ALL)
+                    & ~filters.COMMAND,
+                    self._on_message
+                )
+            )
+
+            # Add /start command handler
+            from telegram.ext import CommandHandler
+            self._app.add_handler(CommandHandler("start", self._on_start))
+
+            logger.info("Starting Telegram bot (polling mode)...")
+
+            # Initialize and start polling
+            await self._app.initialize()
+            await self._app.start()
+
+            # Get bot info
+            bot_info = await self._app.bot.get_me()
+            logger.info(f"Telegram bot @{bot_info.username} connected")
+
+            # Start polling (this runs until stopped)
+            await self._app.updater.start_polling(
+                allowed_updates=["message"],
+                drop_pending_updates=True  # Ignore old messages on startup
+            )
+
+            # Keep running until stopped
+            while self._running:
+                await asyncio.sleep(1)
+        except Exception as e:
+            self._running = False
+            logger.exception(f"Telegram channel failed to start: {e}")
     
     async def stop(self) -> None:
         """Stop the Telegram bot."""
